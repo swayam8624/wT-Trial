@@ -64,6 +64,15 @@ int main() {
         auto copy = service.find(a.id);
         copy->title = "Mutated snapshot";
         check(service.find(a.id)->title == "Repair pump", "snapshot isolation");
+        auto newest = service.list({}, {}, Sort::Newest, 1, 0);
+        check(newest.size() == 1 && newest[0].id == 3, "bounded page");
+        check(service.list({}, {}, Sort::Newest, 1, 1).front().id == a.id, "page offset");
+        const auto before = *service.find(3);
+        service.edit(3, "Updated", "Atlas", before.version);
+        rejects([&] { service.edit(3, "Stale", "Atlas", before.version); });
+        check(service.find(3)->title == "Updated", "stale form did not overwrite");
+        check(!repo.replace(before), "repository CAS prevents lost update");
+        check(!repo.erase(3, before.version), "repository CAS prevents stale deletion");
         std::cout << "All order service checks passed\n";
         return 0;
     } catch (const std::exception& error) {

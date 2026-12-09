@@ -27,55 +27,72 @@ std::string OrderService::validate(std::string text, std::string_view field) {
 }
 
 // Fail explicitly when a stale selection refers to a removed order.
-WorkOrder OrderService::require(int id) const {
+WorkOrder OrderService::require(Id id, std::optional<int> expected) const {
     auto order = repo_.find(id);
-    if (!order) throw std::invalid_argument("Order no longer exists.");
+    if (!order) throw ConflictError();
+    if (expected && order->version != *expected) throw ConflictError();
     return *order;
 }
 
 // Validate both fields before changing storage. Move owned strings into the value.
-WorkOrder OrderService::create(std::string title, std::string customer) {
-    return repo_.insert({0, validate(std::move(title), "Title"),
-                         validate(std::move(customer), "Customer"), Status::Pending});
+WorkOrder OrderService::create(std::string title, std::string customer, Id customerId, Id employeeId) {
+    WorkOrder order;
+    order.title = validate(std::move(title), "Title");
+    order.customer = validate(std::move(customer), "Customer");
+    order.customerId = customerId;
+    order.employeeId = employeeId;
+    return repo_.insert(std::move(order));
 }
 
 // Completed orders are immutable in this demo's business policy.
-void OrderService::edit(int id, std::string title, std::string customer) {
-    auto order = require(id);
+void OrderService::edit(Id id, std::string title, std::string customer, std::optional<int> expected,
+                        Id customerId, Id employeeId) {
+    auto order = require(id, expected);
     if (order.status == Status::Completed)
         throw std::invalid_argument("Completed orders cannot be edited.");
     order.title = validate(std::move(title), "Title");
     order.customer = validate(std::move(customer), "Customer");
-    if (!repo_.replace(order)) throw std::invalid_argument("Order no longer exists.");
+    order.customerId = customerId;
+    order.employeeId = employeeId;
+    if (!repo_.replace(order)) throw ConflictError();
 }
 
 // Explicit state machine: Pending -> Active -> Completed, never backwards.
-void OrderService::advance(int id) {
-    auto order = require(id);
+void OrderService::advance(Id id, std::optional<int> expected) {
+    auto order = require(id, expected);
     switch (order.status) {
         case Status::Pending: order.status = Status::Active; break;
         case Status::Active: order.status = Status::Completed; break;
         case Status::Completed:
             throw std::invalid_argument("Order is already completed.");
     }
-    if (!repo_.replace(order)) throw std::invalid_argument("Order no longer exists.");
+    if (!repo_.replace(order)) throw ConflictError();
 }
 
 // Only pending work can be deleted; preserve active/completed work history.
-void OrderService::remove(int id) {
-    if (require(id).status != Status::Pending)
+void OrderService::remove(Id id, std::optional<int> expected) {
+    const auto order = require(id, expected);
+    if (order.status != Status::Pending)
         throw std::invalid_argument("Only pending orders can be deleted.");
-    if (!repo_.erase(id)) throw std::invalid_argument("Order no longer exists.");
+    if (!repo_.erase(id, order.version)) throw ConflictError();
 }
 
 // Return a value snapshot instead of exposing mutable repository internals.
-std::optional<WorkOrder> OrderService::find(int id) const { return repo_.find(id); }
+std::optional<WorkOrder> OrderService::find(Id id) const { return repo_.find(id); }
 
 // Filter a snapshot and sort with a strict ordering. O(n log n) in the worst
 // case; Pass 2 will push filtering and pagination down to SQL where suitable.
+// The service passes query intent to storage. The Dbo override executes SQL;
+// this default is only for the portable memory implementation.
 std::vector<WorkOrder> OrderService::list(std::string search,
-                                         std::optional<Status> filter, Sort sort) const {
-    auto rows = repo_.all();
+                                         std::optional<Status> filter, Sort sort, int limit, int offset) const {
+    if (limit < 0 || offset < 0) throw std::invalid_argument("Invalid page");
+    return repo_.list(std::move(search), filter, sort, limit, offset);
+}
+
+std::vector<WorkOrder> OrderRepository::list(std::string search,
+                                         std::optional<Status> filter, Sort sort, int limit, int offset) const {
+    auto rows = all();
     search = lower(std::move(search));
     std::erase_if(rows, [&](const WorkOrder& order) {
         if (filter && order.status != *filter) return true;
@@ -88,13 +105,18 @@ std::vector<WorkOrder> OrderService::list(std::string search,
         if (sort == Sort::Title && a.title != b.title) return a.title < b.title;
         return sort == Sort::Newest ? a.id > b.id : a.id < b.id;
     });
-    return rows;
+    const auto start = std::min(rows.size(), static_cast<std::size_t>(offset));
+    const auto remaining = rows.size() - start;
+    const auto count = limit == 0 ? remaining : std::min(remaining, static_cast<std::size_t>(limit));
+    return {rows.begin() + start, rows.begin() + start + count};
 }
 
 // Aggregate current state rather than storing counters that can become stale.
-Counts OrderService::counts() const {
+Counts OrderService::counts() const { return repo_.counts(); }
+
+Counts OrderRepository::counts() const {
     Counts result;
-    for (const auto& order : repo_.all()) {
+    for (const auto& order : all()) {
         ++result.total;
         switch (order.status) {
             case Status::Pending: ++result.pending; break;

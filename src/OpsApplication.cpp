@@ -1,5 +1,6 @@
 #include "OpsApplication.hpp"
 #include "OrdersPage.hpp"
+#include "DirectoryPage.hpp"
 #include "Ui.hpp"
 #include <Wt/WEnvironment.h>
 #include <Wt/WPushButton.h>
@@ -10,10 +11,10 @@
 
 namespace ops {
 // Construct the session's UI tree, register navigation and connect page events.
-OpsApplication::OpsApplication(const Wt::WEnvironment& env) : Wt::WApplication(env) {
+OpsApplication::OpsApplication(const Wt::WEnvironment& env, Database& database)
+    : Wt::WApplication(env), database_(database), repository_(database) {
     setTitle("OpsFlow | Operations");
     useStyleSheet("css/app.css");
-    seed();
 
     auto* shell = root()->addNew<Wt::WContainerWidget>();
     shell->addStyleClass("shell");
@@ -23,14 +24,20 @@ OpsApplication::OpsApplication(const Wt::WEnvironment& env) : Wt::WApplication(e
     text(side, "OPERATIONS WORKSPACE", "eyebrow");
     dashboardNav_ = side->addNew<Wt::WPushButton>("Overview");
     ordersNav_ = side->addNew<Wt::WPushButton>("Work orders");
-    text(side, "Session-local demo · Pass 1", "side-note");
+    customersNav_ = side->addNew<Wt::WPushButton>("Customers");
+    employeesNav_ = side->addNew<Wt::WPushButton>("Employees");
+    inventoryNav_ = side->addNew<Wt::WPushButton>("Inventory");
+    text(side, "Persistent demo · Pass 2", "side-note");
 
     auto* main = shell->addNew<Wt::WContainerWidget>();
     main->addStyleClass("main");
     text(main, "Workspace / Operations", "breadcrumb");
     pages_ = main->addNew<Wt::WStackedWidget>();
     dashboard_ = pages_->addNew<Wt::WContainerWidget>();
-    orders_ = pages_->addNew<OrdersPage>(service_);
+    orders_ = pages_->addNew<OrdersPage>(service_, database_);
+    customers_ = pages_->addNew<DirectoryPage>(database_, Directory::Customers);
+    employees_ = pages_->addNew<DirectoryPage>(database_, Directory::Employees);
+    inventory_ = pages_->addNew<DirectoryPage>(database_, Directory::Inventory);
     notFound_ = pages_->addNew<Wt::WContainerWidget>();
     text(notFound_, "Page not found", "page-title");
     auto* back = notFound_->addNew<Wt::WPushButton>("Return to overview");
@@ -40,6 +47,9 @@ OpsApplication::OpsApplication(const Wt::WEnvironment& env) : Wt::WApplication(e
     // The internal path is navigation state, not authentication or permission.
     dashboardNav_->clicked().connect([this] { setInternalPath("/dashboard", true); });
     ordersNav_->clicked().connect([this] { setInternalPath("/orders", true); });
+    customersNav_->clicked().connect([this] { setInternalPath("/customers", true); });
+    employeesNav_->clicked().connect([this] { setInternalPath("/employees", true); });
+    inventoryNav_->clicked().connect([this] { setInternalPath("/inventory", true); });
     internalPathChanged().connect(this, &OpsApplication::navigate);
     orders_->changed().connect(this, &OpsApplication::refreshDashboard);
     refreshDashboard();
@@ -52,30 +62,28 @@ OpsApplication::~OpsApplication() {
     root()->clear();
 }
 
-// Deterministic, fictional records are created separately for each new session.
-void OpsApplication::seed() {
-    auto a = service_.create("Inspect cooling system", "Northwind Engineering");
-    service_.advance(a.id);
-    service_.advance(a.id);
-    auto b = service_.create("Replace circulation pump", "Harbour Facilities");
-    service_.advance(b.id);
-    service_.create("Safety audit", "Atlas Manufacturing");
-    service_.create("Inventory reconciliation", "Harbour Facilities");
-}
-
 // Deep links and browser history use the same routing function as navigation.
 void OpsApplication::navigate(const std::string& path) {
     const bool overview = path.empty() || path == "/" || path == "/dashboard";
     const bool workOrders = path == "/orders";
     dashboardNav_->setStyleClass(overview ? "nav selected" : "nav");
     ordersNav_->setStyleClass(workOrders ? "nav selected" : "nav");
-    setInternalPathValid(overview || workOrders);
+    customersNav_->setStyleClass(path == "/customers" ? "nav selected" : "nav");
+    employeesNav_->setStyleClass(path == "/employees" ? "nav selected" : "nav");
+    inventoryNav_->setStyleClass(path == "/inventory" ? "nav selected" : "nav");
+    setInternalPathValid(overview || workOrders || path == "/customers" || path == "/employees" || path == "/inventory");
     if (overview) {
         refreshDashboard();
         pages_->setCurrentWidget(dashboard_);
     } else if (workOrders) {
         orders_->refresh();
         pages_->setCurrentWidget(orders_);
+    } else if (path == "/customers") {
+        customers_->refresh(); pages_->setCurrentWidget(customers_);
+    } else if (path == "/employees") {
+        employees_->refresh(); pages_->setCurrentWidget(employees_);
+    } else if (path == "/inventory") {
+        inventory_->refresh(); pages_->setCurrentWidget(inventory_);
     } else {
         pages_->setCurrentWidget(notFound_);
     }
@@ -109,7 +117,7 @@ void OpsApplication::refreshDashboard() {
         text(table->elementAt(0, col++), name);
     table->setHeaderCount(1);
     int row = 1;
-    for (const auto& order : service_.list()) {
+    for (const auto& order : service_.list({}, {}, Sort::Newest, 5)) {
         if (row > 5) break;
         text(table->elementAt(row, 0), "#" + std::to_string(order.id));
         text(table->elementAt(row, 1), order.title);
