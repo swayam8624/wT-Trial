@@ -6,15 +6,38 @@ optimistic conflict detection, SQL-side search and a paged WTableView.
 
 ## Build and run (macOS)
 
+Wt is not a Homebrew formula. Install its dependencies through Homebrew and
+build Wt itself from the upstream source. The version below matches the
+Linux CI build; Boost 1.85 is selected to avoid newer Boost component changes.
+
 ```sh
-brew install cmake wt openssl@3
+brew install cmake ninja boost@1.85 openssl@3
+export WT_PREFIX="$HOME/.local/wt-4.11.4"
+mkdir -p "$HOME/.local/src"
+git clone --depth 1 --branch 4.11.4 https://github.com/emweb/wt.git "$HOME/.local/src/wt-4.11.4"
+cmake -S "$HOME/.local/src/wt-4.11.4" -B "$HOME/.local/src/wt-4.11.4/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$WT_PREFIX" \
+    -DCONFIGDIR="$WT_PREFIX/etc/wt" \
+    -DCMAKE_PREFIX_PATH="$(brew --prefix boost@1.85);$(brew --prefix openssl@3)" \
+    -DBoost_ROOT="$(brew --prefix boost@1.85)" \
+    -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+    -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DCONNECTOR_HTTP=ON \
+    -DENABLE_HARU=OFF -DENABLE_PANGO=OFF -DENABLE_POSTGRES=OFF \
+    -DENABLE_MYSQL=OFF -DENABLE_FIREBIRD=OFF -DENABLE_MSSQLSERVER=OFF
+cmake --build "$HOME/.local/src/wt-4.11.4/build" --parallel 4
+cmake --install "$HOME/.local/src/wt-4.11.4/build"
+```
+
+If the source directory already exists, skip cloning. Run the remaining commands
+from the OpsFlow repository, using a fresh build directory:
+
+```sh
+cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$WT_PREFIX;$(brew --prefix boost@1.85);$(brew --prefix openssl@3)"
+cmake --build build-mac --parallel 4
+ctest --test-dir build-mac --output-on-failure
 python3 scripts/provision.py admin admin
-python3 scripts/provision.py manager manager
-python3 scripts/provision.py viewer viewer
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$(brew --prefix wt);$(brew --prefix openssl@3)"
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-./build/opsflow --docroot "$PWD/public" --http-address 127.0.0.1 --http-port 8080
+./build-mac/opsflow --docroot "$PWD/public" --resources-dir "$WT_PREFIX/share/Wt/resources" --http-address 127.0.0.1 --http-port 8080
 ```
 
 Open http://127.0.0.1:8080. Use a Wt 4 installation containing the HTTP, Dbo
@@ -37,7 +60,7 @@ cmake --build build-core --parallel
 ctest --test-dir build-core --output-on-failure
 
 # Dbo integration without the HTTP server.
-cmake -S . -B build-db -DOPSFLOW_BUILD_WEB=OFF -DOPSFLOW_BUILD_DBO=ON -DCMAKE_PREFIX_PATH="$(brew --prefix wt);$(brew --prefix openssl@3)"
+cmake -S . -B build-db -DOPSFLOW_BUILD_WEB=OFF -DOPSFLOW_BUILD_DBO=ON -DCMAKE_PREFIX_PATH="$WT_PREFIX;$(brew --prefix boost@1.85);$(brew --prefix openssl@3)"
 cmake --build build-db --parallel
 ctest --test-dir build-db --output-on-failure
 ```
@@ -64,7 +87,7 @@ Accounts are provisioned offline with salted PBKDF2-HMAC-SHA256 via OpenSSL; no 
 
 | File | Concept |
 |---|---|
-| src/main.cpp | WRun, application factory, process-wide database lifetime |
+| src/main.cpp | WServer, application factory, process-wide database lifetime |
 | src/WorkOrder.hpp | Domain snapshot, stable 64-bit IDs, status enum, version |
 | src/OrderRepository.hpp | Repository contract, CAS, virtual functions, RAII mutex |
 | src/OrderService.cpp | Validation, state machine, query intent, stale-form version |
@@ -136,7 +159,7 @@ docker build -t opsflow .
 docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" opsflow
 ```
 
-Never mount credentials into public/. Use TLS, backups, restricted connector access and appropriate reverse-proxy session routing for external deployment. Container builds run core and Dbo CTest suites; CI configuration is not proof of a successful run.
+Never mount credentials into public/. Use TLS, backups, restricted connector access and appropriate reverse-proxy session routing for external deployment. Container builds run core and Dbo CTest suites. [Linux CI run 48507122298](https://github.com/swayam8624/wT-Trial/actions/runs/48507122298) built the application and passed all three tests. The macOS source installation and browser interaction are not yet verified.
 
 ### Interview demo
 
