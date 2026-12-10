@@ -1,5 +1,6 @@
 #pragma once
 #include "Database.hpp"
+#include "Security.hpp"
 #include <Wt/WContainerWidget.h>
 #include <Wt/WSignal.h>
 
@@ -8,6 +9,7 @@ namespace ops {
 // One reusable directory editor for customers, employees and stock items.
 class DirectoryPage final : public Wt::WContainerWidget {
     Database& database_;
+    const Role& role_;
     Directory kind_;
     DirectoryRow selected_;
     Wt::WLineEdit *name_, *detail_, *quantity_ = nullptr;
@@ -18,7 +20,7 @@ class DirectoryPage final : public Wt::WContainerWidget {
     void reset();
     void save();
 public:
-    DirectoryPage(Database& database, Directory kind);
+    DirectoryPage(Database& database, Directory kind, const Role& role);
     void refresh();
     Wt::Signal<>& changed() { return changed_; }
 };

@@ -5,6 +5,7 @@
 #include <utility>
 
 namespace ops {
+const Role OrderService::trustedTestRole_ = Role::Admin;
 namespace {
 // ASCII case folding is sufficient for the demo search. Unicode collation
 // needs an appropriate library; casting avoids signed-char cctype UB.
@@ -36,6 +37,7 @@ WorkOrder OrderService::require(Id id, std::optional<int> expected) const {
 
 // Validate both fields before changing storage. Move owned strings into the value.
 WorkOrder OrderService::create(std::string title, std::string customer, Id customerId, Id employeeId) {
+    requirePermission(role_, Permission::Orders);
     WorkOrder order;
     order.title = validate(std::move(title), "Title");
     order.customer = validate(std::move(customer), "Customer");
@@ -47,6 +49,7 @@ WorkOrder OrderService::create(std::string title, std::string customer, Id custo
 // Completed orders are immutable in this demo's business policy.
 void OrderService::edit(Id id, std::string title, std::string customer, std::optional<int> expected,
                         Id customerId, Id employeeId) {
+    requirePermission(role_, Permission::Orders);
     auto order = require(id, expected);
     if (order.status == Status::Completed)
         throw std::invalid_argument("Completed orders cannot be edited.");
@@ -59,6 +62,7 @@ void OrderService::edit(Id id, std::string title, std::string customer, std::opt
 
 // Explicit state machine: Pending -> Active -> Completed, never backwards.
 void OrderService::advance(Id id, std::optional<int> expected) {
+    requirePermission(role_, Permission::Orders);
     auto order = require(id, expected);
     switch (order.status) {
         case Status::Pending: order.status = Status::Active; break;
@@ -71,6 +75,7 @@ void OrderService::advance(Id id, std::optional<int> expected) {
 
 // Only pending work can be deleted; preserve active/completed work history.
 void OrderService::remove(Id id, std::optional<int> expected) {
+    requirePermission(role_, Permission::Orders);
     const auto order = require(id, expected);
     if (order.status != Status::Pending)
         throw std::invalid_argument("Only pending orders can be deleted.");
@@ -78,7 +83,7 @@ void OrderService::remove(Id id, std::optional<int> expected) {
 }
 
 // Return a value snapshot instead of exposing mutable repository internals.
-std::optional<WorkOrder> OrderService::find(Id id) const { return repo_.find(id); }
+std::optional<WorkOrder> OrderService::find(Id id) const { requirePermission(role_, Permission::Read); return repo_.find(id); }
 
 // Filter a snapshot and sort with a strict ordering. O(n log n) in the worst
 // case; Pass 2 will push filtering and pagination down to SQL where suitable.
@@ -86,6 +91,7 @@ std::optional<WorkOrder> OrderService::find(Id id) const { return repo_.find(id)
 // this default is only for the portable memory implementation.
 std::vector<WorkOrder> OrderService::list(std::string search,
                                          std::optional<Status> filter, Sort sort, int limit, int offset) const {
+    requirePermission(role_, Permission::Read);
     if (limit < 0 || offset < 0) throw std::invalid_argument("Invalid page");
     return repo_.list(std::move(search), filter, sort, limit, offset);
 }
@@ -112,7 +118,7 @@ std::vector<WorkOrder> OrderRepository::list(std::string search,
 }
 
 // Aggregate current state rather than storing counters that can become stale.
-Counts OrderService::counts() const { return repo_.counts(); }
+Counts OrderService::counts() const { requirePermission(role_, Permission::Read); return repo_.counts(); }
 
 Counts OrderRepository::counts() const {
     Counts result;

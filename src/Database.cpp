@@ -1,6 +1,7 @@
 #include "Database.hpp"
 #include <Wt/Dbo/backend/Sqlite3.h>
 #include <Wt/Dbo/Exception.h>
+#include <Wt/Dbo/SqlConnection.h>
 #include <filesystem>
 #include <tuple>
 #include <utility>
@@ -67,6 +68,8 @@ Database::Database(const std::string& path) {
     auto connection = std::make_unique<dbo::backend::Sqlite3>(path);
     connection->executeSql("PRAGMA foreign_keys = ON");
     connection->executeSql("PRAGMA busy_timeout = 5000");
+    // WAL allows other-process readers to coexist with a writer.
+    connection->executeSql("PRAGMA journal_mode = WAL");
     pool_ = std::make_unique<dbo::FixedSqlConnectionPool>(std::move(connection), 1);
     initialise();
 }

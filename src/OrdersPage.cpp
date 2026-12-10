@@ -10,6 +10,8 @@
 #include <Wt/WStandardItemModel.h>
 #include <Wt/WStandardItem.h>
 #include <Wt/WModelIndex.h>
+#include <Wt/WLength.h>
+#include <Wt/WEvent.h>
 #include <algorithm>
 #include <exception>
 
@@ -99,7 +101,7 @@ OrdersPage::OrdersPage(OrderService& service, Database& database) : service_(ser
     view_ = tableHost_->addNew<Wt::WTableView>();
     view_->resize(Wt::WLength("100%"), Wt::WLength(430));
     view_->setSortingEnabled(false); // SQL sorts the full result, not one page.
-    view_->setEditTriggers(Wt::EditTrigger::None);
+    view_->setEditTriggers({});
     view_->setSelectionMode(Wt::SelectionMode::Single);
     // The table displays only one bounded SQL page. Index positions are
     // translated immediately into the corresponding versioned DTO.
@@ -109,7 +111,7 @@ OrdersPage::OrdersPage(OrderService& service, Database& database) : service_(ser
             select(displayed_[index.row()]);
     });
     previous_->clicked().connect([this] { offset_ = std::max(0, offset_ - 25); refresh(); });
-    next_->clicked().connect([this] { offset_ += 25; refresh(); });
+    next_->clicked().connect([this] { if (offset_ <= 1000000) { offset_ += 25; refresh(); } });
 
     // These member-function connections tie the receiver to its WObject.
     save_->clicked().connect(this, &OrdersPage::save);
@@ -182,7 +184,7 @@ void OrdersPage::refresh() {
         model_ = std::make_shared<Wt::WStandardItemModel>(static_cast<int>(displayed_.size()), 5);
         int col = 0;
         for (auto heading : {"ID", "Title", "Customer", "Status", "Assigned"})
-            model_->setHeaderData(col++, Wt::WString(heading));
+            model_->setHeaderData(col++, Wt::Orientation::Horizontal, Wt::WString(heading));
         int rowIndex = 0;
         for (const auto& row : displayed_) {
             const std::string values[] = {std::to_string(row.id), row.title, row.customer,

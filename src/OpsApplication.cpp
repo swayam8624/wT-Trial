@@ -3,6 +3,9 @@
 #include "DirectoryPage.hpp"
 #include "Ui.hpp"
 #include <Wt/WEnvironment.h>
+#include <Wt/WLineEdit.h>
+#include <Wt/WLabel.h>
+#include <Wt/WServer.h>
 #include <Wt/WPushButton.h>
 #include <Wt/WStackedWidget.h>
 #include <Wt/WTable.h>
@@ -11,8 +14,65 @@
 
 namespace ops {
 // Construct the session's UI tree, register navigation and connect page events.
-OpsApplication::OpsApplication(const Wt::WEnvironment& env, Database& database)
-    : Wt::WApplication(env), database_(database), repository_(database) {
+OpsApplication::OpsApplication(const Wt::WEnvironment& env, Database& database,
+    Credentials& credentials, Executor& executor, Wt::WServer& server)
+    : Wt::WApplication(env), database_(database), credentials_(credentials),
+      executor_(executor), server_(server), repository_(database) {
+    setTitle("OpsFlow | Operations");
+    useStyleSheet("css/app.css");
+    showLogin();
+}
+
+// Only the sign-in form exists before successful authentication.
+void OpsApplication::showLogin() {
+    auto* panel = root()->addNew<Wt::WContainerWidget>();
+    panel->addStyleClass("login-panel panel");
+    text(panel,"OpsFlow","page-title");
+    text(panel,"Sign in to the operations workspace","muted");
+    auto* nameLabel=panel->addNew<Wt::WLabel>("Username");
+    loginName_=panel->addNew<Wt::WLineEdit>();
+    nameLabel->setBuddy(loginName_);
+    loginName_->addStyleClass("control");
+    auto* passLabel=panel->addNew<Wt::WLabel>("Password");
+    loginPassword_=panel->addNew<Wt::WLineEdit>();
+    passLabel->setBuddy(loginPassword_);
+    loginPassword_->setEchoMode(Wt::EchoMode::Password);
+    loginPassword_->addStyleClass("control");
+    auto* button=panel->addNew<Wt::WPushButton>("Sign in");
+    button->addStyleClass("button primary");
+    button->clicked().connect(this,&OpsApplication::login);
+    loginPassword_->enterPressed().connect(this,&OpsApplication::login);
+    loginMessage_=text(panel,"","message error");
+}
+
+void OpsApplication::login() {
+    if (role_!=Role::Anonymous) return;
+    const auto identity=credentials_.authenticate(loginName_->text().toUTF8(),loginPassword_->text().toUTF8());
+    loginPassword_->setText("");
+    if (!identity) { updateText(loginMessage_,"Sign-in failed. Check credentials or try again later."); return; }
+    role_=identity->role;
+    username_=identity->name;
+    changeSessionId(); // Rotate session identity after authentication.
+    enableUpdates(true);
+    // Defer removal of the emitting widget until a new session event.
+    server_.post(sessionId(), [] {
+        auto* app=dynamic_cast<OpsApplication*>(Wt::WApplication::instance());
+        if (app && app->role_!=Role::Anonymous) {
+            app->root()->clear();
+            app->buildWorkspace();
+            app->triggerUpdate();
+        }
+    });
+}
+
+void OpsApplication::logout() {
+    // Revoke permissions before ending the session.
+    role_=Role::Anonymous;
+    username_.clear();
+    quit();
+}
+
+void OpsApplication::buildWorkspace() {
     setTitle("OpsFlow | Operations");
     useStyleSheet("css/app.css");
 
@@ -27,7 +87,10 @@ OpsApplication::OpsApplication(const Wt::WEnvironment& env, Database& database)
     customersNav_ = side->addNew<Wt::WPushButton>("Customers");
     employeesNav_ = side->addNew<Wt::WPushButton>("Employees");
     inventoryNav_ = side->addNew<Wt::WPushButton>("Inventory");
-    text(side, "Persistent demo · Pass 2", "side-note");
+    text(side, username_ + " · " + roleName(role_), "side-note");
+    auto* signOut=side->addNew<Wt::WPushButton>("Sign out");
+    signOut->addStyleClass("nav");
+    signOut->clicked().connect(this,&OpsApplication::logout);
 
     auto* main = shell->addNew<Wt::WContainerWidget>();
     main->addStyleClass("main");
@@ -35,9 +98,9 @@ OpsApplication::OpsApplication(const Wt::WEnvironment& env, Database& database)
     pages_ = main->addNew<Wt::WStackedWidget>();
     dashboard_ = pages_->addNew<Wt::WContainerWidget>();
     orders_ = pages_->addNew<OrdersPage>(service_, database_);
-    customers_ = pages_->addNew<DirectoryPage>(database_, Directory::Customers);
-    employees_ = pages_->addNew<DirectoryPage>(database_, Directory::Employees);
-    inventory_ = pages_->addNew<DirectoryPage>(database_, Directory::Inventory);
+    customers_ = pages_->addNew<DirectoryPage>(database_, Directory::Customers, role_);
+    employees_ = pages_->addNew<DirectoryPage>(database_, Directory::Employees, role_);
+    inventory_ = pages_->addNew<DirectoryPage>(database_, Directory::Inventory, role_);
     notFound_ = pages_->addNew<Wt::WContainerWidget>();
     text(notFound_, "Page not found", "page-title");
     auto* back = notFound_->addNew<Wt::WPushButton>("Return to overview");
@@ -64,6 +127,7 @@ OpsApplication::~OpsApplication() {
 
 // Deep links and browser history use the same routing function as navigation.
 void OpsApplication::navigate(const std::string& path) {
+    if (!allowed(role_, Permission::Read)) return;
     const bool overview = path.empty() || path == "/" || path == "/dashboard";
     const bool workOrders = path == "/orders";
     dashboardNav_->setStyleClass(overview ? "nav selected" : "nav");
@@ -92,6 +156,7 @@ void OpsApplication::navigate(const std::string& path) {
 // Recompute the dashboard from the service's authoritative state. Rebuilding
 // this page cannot invalidate an event handler in the separate order editor.
 void OpsApplication::refreshDashboard() {
+    if (!allowed(role_, Permission::Read)) return;
     dashboard_->clear();
     text(dashboard_, "Operations overview", "page-title");
     text(dashboard_, "Track workload and recent activity.", "muted");
@@ -128,5 +193,44 @@ void OpsApplication::refreshDashboard() {
     // The navigation button lives in the sidebar, so no emitting widget is
     // destroyed by refreshDashboard().
     text(summary, "Use Work orders in the sidebar to manage records.", "muted");
+    auto* reports=dashboard_->addNew<Wt::WContainerWidget>();
+    reports->addStyleClass("panel");
+    text(reports,"Background report","section-title");
+    auto* generate=reports->addNew<Wt::WPushButton>("Generate workload summary");
+    generate->addStyleClass("button primary");
+    generate->clicked().connect(this,&OpsApplication::startReport);
+    reportResult_=text(reports,reportRunning_?"Report running…":lastReport_,"muted");
+}
+// Worker holds process-owned dependencies and a session ID, not a widget.
+// WServer::post restores the destination application context.
+void OpsApplication::startReport() {
+    if (!allowed(role_,Permission::Read) || reportRunning_) return;
+    reportRunning_=true;
+    updateText(reportResult_,"Generating report…");
+    auto sid=sessionId();
+    auto* db=&database_;
+    auto* server=&server_;
+    const bool accepted=executor_.submit([db,server,sid] {
+        std::string result;
+        try {
+            DboOrderRepository repo(*db);
+            const auto counts=repo.counts();
+            result="Workload snapshot: "+std::to_string(counts.total)+" total, "+
+                std::to_string(counts.pending)+" pending, "+
+                std::to_string(counts.active)+" active, "+
+                std::to_string(counts.completed)+" completed.";
+        } catch (const std::exception&) { result="Report failed. Please retry."; }
+        server->post(sid,[result=std::move(result)] {
+            auto* app=dynamic_cast<OpsApplication*>(Wt::WApplication::instance());
+            if (app && allowed(app->role_,Permission::Read)) app->finishReport(result);
+        });
+    });
+    if (!accepted) { reportRunning_=false; updateText(reportResult_,"Queue busy. Please retry."); }
+}
+void OpsApplication::finishReport(const std::string& result) {
+    reportRunning_=false;
+    lastReport_=result;
+    if (reportResult_) updateText(reportResult_,result);
+    triggerUpdate();
 }
 } // namespace ops

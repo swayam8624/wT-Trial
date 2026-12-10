@@ -1,4 +1,4 @@
-# OpsFlow — Wt Trial
+# OpsFlow — Wt Trial (v1.0 learning milestone)
 
 C++20 / Wt 4 operational workflow learning application. Pass 2 adds persistent
 SQLite storage using Wt::Dbo, relational customers and employees, inventory,
@@ -7,8 +7,11 @@ optimistic conflict detection, SQL-side search and a paged WTableView.
 ## Build and run (macOS)
 
 ```sh
-brew install cmake wt
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$(brew --prefix wt)"
+brew install cmake wt openssl@3
+python3 scripts/provision.py admin admin
+python3 scripts/provision.py manager manager
+python3 scripts/provision.py viewer viewer
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$(brew --prefix wt);$(brew --prefix openssl@3)"
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ./build/opsflow --docroot "$PWD/public" --http-address 127.0.0.1 --http-port 8080
@@ -34,10 +37,14 @@ cmake --build build-core --parallel
 ctest --test-dir build-core --output-on-failure
 
 # Dbo integration without the HTTP server.
-cmake -S . -B build-db -DOPSFLOW_BUILD_WEB=OFF -DOPSFLOW_BUILD_DBO=ON -DCMAKE_PREFIX_PATH="$(brew --prefix wt)"
+cmake -S . -B build-db -DOPSFLOW_BUILD_WEB=OFF -DOPSFLOW_BUILD_DBO=ON -DCMAKE_PREFIX_PATH="$(brew --prefix wt);$(brew --prefix openssl@3)"
 cmake --build build-db --parallel
 ctest --test-dir build-db --output-on-failure
 ```
+
+## Sign-in and permissions
+
+Accounts are provisioned offline with salted PBKDF2-HMAC-SHA256 via OpenSSL; no default passwords. Restart to load account changes. Admin can edit all records; manager can edit orders and inventory; viewer can only read. Closed local demo, not full Wt::Auth registration, email verification or MFA. All authenticated roles see the shared dataset (not tenant-scoped).
 
 ## Demo walkthrough
 
@@ -91,15 +98,14 @@ aggregates. The directory views are intentionally small and unpaged.
 
 ### Limitations
 
-Local demo only; no authentication or permissions yet, no background tasks,
-cross-session push, production migrations, or audit log. Inventory is a basic
+Local demo only; no production migrations, audit log, MFA, distributed rate limiting or tenant-level isolation. Report completion uses WServer::post and server push; other sessions refresh manually. Inventory is a basic
 catalogue with versioned stock editing, not a work-order reservation ledger.
 Directory records can be created and edited, not deleted, preserving history.
 Email fields have required/length validation, not email-deliverability checks.
 SQL search is ASCII-case-insensitive; limits count UTF-8 bytes. Offset pagination
 can shift when concurrent rows are inserted; use keyset pagination for larger
 production datasets. The current process pool is sized for simplicity rather
-than measured throughput. Do not bind to a public interface before Pass 3.
+than measured throughput. Do not expose directly to the internet. TLS and an appropriate reverse proxy are required.
 
 ### Development log
 
@@ -116,3 +122,22 @@ than measured throughput. Do not bind to a public interface before Pass 3.
 [WTableView](https://www.webtoolkit.eu/wt/doc/reference/html/classWt_1_1WTableView.html)
 
 Application MIT license retained; Wt has its own licensing terms.
+
+## Pass 3B + 4B
+
+Read src/Security.hpp/.cpp (role checks, KDF, throttling), src/Executor.hpp/.cpp (bounded worker queue, shutdown), src/OpsApplication.cpp (login, session rotation, server post, logout), tests/SecurityTests.cpp. OpenSSL is required even for core-only tests.
+
+### Container deployment (local)
+
+```sh
+python3 scripts/provision.py admin admin
+docker build -t opsflow .
+# Linux: grant container UID 10001 access to private data; check Docker Desktop mount permissions on macOS.
+docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD/data:/app/data" opsflow
+```
+
+Never mount credentials into public/. Use TLS, backups, restricted connector access and appropriate reverse-proxy session routing for external deployment. Container builds run core and Dbo CTest suites; CI configuration is not proof of a successful run.
+
+### Interview demo
+
+Sign in as admin; create a customer, employee and assigned order; show the SQL-backed model. Use two sessions to demonstrate stale-form rejection; generate the background workload summary; restart and check persistence. Sign in as viewer and demonstrate mutation rejection. Explain architecture and limits of verification.

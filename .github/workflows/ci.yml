@@ -1,0 +1,17 @@
+name: OpsFlow verification
+on: [push, pull_request]
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - run: cmake -S . -B build -DOPSFLOW_BUILD_WEB=OFF -DOPSFLOW_BUILD_DBO=OFF -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer"
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
+  native-wt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --progress=plain -t opsflow:test .

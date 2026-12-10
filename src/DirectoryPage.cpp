@@ -21,8 +21,8 @@ Wt::WLineEdit* input(Wt::WContainerWidget* parent, const char* caption) {
 }
 }
 
-DirectoryPage::DirectoryPage(Database& database, Directory kind)
-    : database_(database), kind_(kind) {
+DirectoryPage::DirectoryPage(Database& database, Directory kind, const Role& role)
+    : database_(database), role_(role), kind_(kind) {
     text(this, kind == Directory::Customers ? "Customers" :
                kind == Directory::Employees ? "Employees" : "Inventory", "page-title");
     text(this, "Shared persistent records. Select a row to edit.", "muted");
@@ -39,6 +39,7 @@ DirectoryPage::DirectoryPage(Database& database, Directory kind)
     actions->addStyleClass("actions");
     auto* saveButton = actions->addNew<Wt::WPushButton>("Save record");
     saveButton->addStyleClass("button primary");
+    saveButton->setDisabled(!allowed(role_, kind_ == Directory::Inventory ? Permission::Inventory : Permission::Directory));
     saveButton->clicked().connect(this, &DirectoryPage::save);
     auto* resetButton = actions->addNew<Wt::WPushButton>("New / cancel");
     resetButton->addStyleClass("button");
@@ -53,6 +54,7 @@ DirectoryPage::DirectoryPage(Database& database, Directory kind)
 // Capture the displayed snapshot, including its version, not a model row
 // number. The selected form remains stale until the user selects again.
 void DirectoryPage::refresh() {
+    requirePermission(role_, Permission::Read);
     rows_->clear();
     auto* table = rows_->addNew<Wt::WTable>();
     table->addStyleClass("orders-table");
@@ -97,6 +99,7 @@ void DirectoryPage::reset() {
 // Storage repeats validation and checks the version inside its transaction.
 void DirectoryPage::save() {
     try {
+        requirePermission(role_, kind_ == Directory::Inventory ? Permission::Inventory : Permission::Directory);
         auto row = selected_;
         row.name = name_->text().toUTF8();
         row.detail = detail_->text().toUTF8();

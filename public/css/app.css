@@ -45,3 +45,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .empty { display: block; color: #596a79; padding: 20px 0; }
 @media (max-width: 900px) { .shell { grid-template-columns: 170px minmax(0,1fr); } .main { padding: 20px; } .metrics { grid-template-columns: repeat(2,1fr); } }
 @media (max-width: 620px) { .shell { grid-template-columns: 1fr; } .sidebar { padding: 16px; } .eyebrow { margin-bottom: 4px; } .side-note { display: none; } .fields, .filters { grid-template-columns: 1fr; } .main { padding: 16px; } .orders-table { min-width: 520px; } }
+
+.login-panel { max-width: 420px; margin: 12vh auto; padding: 28px; display: flex; flex-direction: column; gap: 12px; }
+.login-panel label { font-size: 13px; font-weight: 600; }
